@@ -441,198 +441,106 @@
     return el;
   }
 
+  function wrapLabelLines(text, maxChars) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return ['Component'];
+    const lines = [];
+    let current = '';
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (candidate.length <= maxChars) {
+        current = candidate;
+      } else {
+        if (current) lines.push(current);
+        current = word.length > maxChars ? shortenLabel(word, maxChars) : word;
+        if (lines.length === 1) break;
+      }
+    }
+    if (current && lines.length < 2) lines.push(current);
+    if (lines.length === 2 && words.join(' ').length > lines.join(' ').length + 2) {
+      lines[1] = shortenLabel(lines[1], maxChars);
+    }
+    return lines;
+  }
+
+  function appendWrappedSvgText(parent, x, centerY, text, maxChars, fontSize, fill, fontWeight = '700') {
+    const lines = wrapLabelLines(text, maxChars);
+    const textEl = createSvgEl('text', {
+      x,
+      'text-anchor': 'middle',
+      fill,
+      'font-family': 'Plus Jakarta Sans, Inter, sans-serif',
+      'font-size': String(fontSize),
+      'font-weight': fontWeight,
+    });
+
+    if (lines.length === 1) {
+      textEl.setAttribute('y', String(centerY + fontSize * 0.35));
+      textEl.textContent = lines[0];
+    } else {
+      const lineGap = fontSize + 2.5;
+      const firstY = centerY - lineGap * 0.25;
+      lines.forEach((line, i) => {
+        const tspan = createSvgEl('tspan', {
+          x,
+          y: String(firstY + i * lineGap),
+        });
+        tspan.textContent = line;
+        textEl.appendChild(tspan);
+      });
+    }
+    parent.appendChild(textEl);
+  }
+
   function buildArchitectureDiagramWidget(plan, { compact = false } = {}) {
     const steps = getDiagramSteps(plan);
     const wrap = createEl('div', 'hc-diagram-wrap');
     const canvas = createEl('div', 'hc-diagram-canvas');
 
-    // Render linear step-by-step flowchart SVG (compact: 1-col vertical; full: horizontal grid)
     const nodes = [];
     steps.forEach((s) => {
       if (!nodes.includes(s.source)) nodes.push(s.source);
       if (!nodes.includes(s.target)) nodes.push(s.target);
     });
 
-    const nodePositions = new Map();
-    let svgWidth = 780;
-    let svgHeight = 220;
+    const palette = ['#6366F1', '#8B5CF6', '#38BDF8', '#10B981', '#F59E0B'];
+    const nodeColors = new Map(nodes.map((n, i) => [n, palette[i % palette.length]]));
 
-    if (compact) {
-      svgWidth = 340;
-      const boxW = 240;
-      const boxH = 38;
-      const gapY = 34;
-      const startX = (svgWidth - boxW) / 2;
-      nodes.forEach((name, idx) => {
-        nodePositions.set(name, {
-          x: startX,
-          y: 14 + idx * (boxH + gapY),
-          w: boxW,
-          h: boxH,
-        });
-      });
-      svgHeight = Math.max(120, 20 + nodes.length * (boxH + gapY) - gapY + 14);
-    } else {
-      const cols = Math.min(4, Math.max(2, nodes.length));
-      const boxW = 162;
-      const boxH = 50;
-      const gapX = 52;
-      const gapY = 64;
-      svgWidth = Math.max(540, cols * boxW + (cols - 1) * gapX + 48);
-      const rows = Math.ceil(nodes.length / cols);
-      svgHeight = Math.max(150, rows * boxH + (rows - 1) * gapY + 56);
-
-      nodes.forEach((name, idx) => {
-        const row = Math.floor(idx / cols);
-        const colInRow = idx % cols;
-        // Snake second row right-to-left so connections flow naturally
-        const col = row % 2 === 1 ? cols - 1 - colInRow : colInRow;
-        nodePositions.set(name, {
-          x: 24 + col * (boxW + gapX),
-          y: 26 + row * (boxH + gapY),
-          w: boxW,
-          h: boxH,
-        });
-      });
-    }
-
-    const svg = createSvgEl('svg', {
-      viewBox: `0 0 ${svgWidth} ${svgHeight}`,
-      class: 'hc-diagram-svg',
-      role: 'img',
-      'aria-label': 'System architecture data flow diagram',
-    });
-
-    const defs = createSvgEl('defs');
-    const marker = createSvgEl('marker', {
-      id: compact ? 'hc-arrow-compact' : 'hc-arrow-full',
-      viewBox: '0 0 10 10',
-      refX: '8',
-      refY: '5',
-      markerWidth: '6',
-      markerHeight: '6',
-      orient: 'auto-start-reverse',
-    });
-    marker.appendChild(createSvgEl('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#818CF8' }));
-    defs.appendChild(marker);
-    svg.appendChild(defs);
-
-    const arrowId = compact ? 'url(#hc-arrow-compact)' : 'url(#hc-arrow-full)';
     const edgeGroups = [];
     const nodeGroups = new Map();
+    let svg;
 
-    // Draw edges
-    steps.forEach((step, idx) => {
-      const a = nodePositions.get(step.source);
-      const b = nodePositions.get(step.target);
-      if (!a || !b) return;
+    const markerId = compact ? 'hc-arrow-compact' : 'hc-arrow-full';
 
-      let d = '';
-      let labelX = 0;
-      let labelY = 0;
-
-      if (compact) {
-        const ax = a.x + a.w / 2;
-        const ay = a.y + a.h;
-        const bx = b.x + b.w / 2;
-        const by = b.y;
-        const goingDown = by > ay;
-        const startY = goingDown ? ay : a.y;
-        const endY = goingDown ? by - 2 : b.y + b.h + 2;
-        const offsetX = idx % 2 === 0 ? 0 : 12;
-        if (Math.abs(by - ay) > a.h + 45 || !goingDown) {
-          const curveX = a.x + a.w + 26 + (idx % 3) * 8;
-          d = `M ${a.x + a.w} ${a.y + a.h / 2} C ${curveX} ${a.y + a.h / 2}, ${curveX} ${b.y + b.h / 2}, ${b.x + b.w + 3} ${b.y + b.h / 2}`;
-          labelX = a.x + a.w - 30;
-          labelY = (a.y + b.y + b.h) / 2;
-        } else {
-          d = `M ${ax + offsetX} ${startY} L ${bx + offsetX} ${endY}`;
-          labelX = ax + offsetX;
-          labelY = (startY + endY) / 2;
-        }
-      } else {
-        const aCx = a.x + a.w / 2;
-        const aCy = a.y + a.h / 2;
-        const bCx = b.x + b.w / 2;
-        const bCy = b.y + b.h / 2;
-        const sameRow = Math.abs(a.y - b.y) < 10;
-
-        if (sameRow) {
-          const leftToRight = bCx > aCx;
-          const sx = leftToRight ? a.x + a.w : a.x;
-          const ex = leftToRight ? b.x - 3 : b.x + b.w + 3;
-          const arcLift = Math.abs(bCx - aCx) > 240 ? -32 : 0;
-          const midX = (sx + ex) / 2;
-          d = arcLift
-            ? `M ${sx} ${aCy} Q ${midX} ${aCy + arcLift} ${ex} ${bCy}`
-            : `M ${sx} ${aCy} L ${ex} ${bCy}`;
-          labelX = midX;
-          labelY = aCy + (arcLift ? arcLift * 0.55 : -12);
-        } else {
-          const goingDown = bCy > aCy;
-          const sy = goingDown ? a.y + a.h : a.y;
-          const ey = goingDown ? b.y - 3 : b.y + b.h + 3;
-          const midY = (sy + ey) / 2;
-          d = `M ${aCx} ${sy} C ${aCx} ${midY}, ${bCx} ${midY}, ${bCx} ${ey}`;
-          labelX = (aCx + bCx) / 2;
-          labelY = midY;
-        }
-      }
-
-      const g = createSvgEl('g', { class: 'hc-diagram-edge', 'data-step-idx': idx });
-      const path = createSvgEl('path', {
-        d,
-        fill: 'none',
-        stroke: 'rgba(129, 140, 248, 0.55)',
-        'stroke-width': '1.8',
-        'marker-end': arrowId,
+    function makeArrowDefs() {
+      const defs = createSvgEl('defs');
+      const marker = createSvgEl('marker', {
+        id: markerId,
+        viewBox: '0 0 10 10',
+        refX: '8',
+        refY: '5',
+        markerWidth: '6',
+        markerHeight: '6',
+        orient: 'auto-start-reverse',
       });
-      g.appendChild(path);
+      marker.appendChild(createSvgEl('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#818CF8' }));
+      defs.appendChild(marker);
+      return defs;
+    }
 
-      const pillText = shortenLabel(step.label, compact ? 22 : 20);
-      const pillW = Math.min(136, Math.max(66, pillText.length * 6.4 + 14));
-      const pillBg = createSvgEl('rect', {
-        x: Math.max(4, Math.min(svgWidth - pillW - 4, labelX - pillW / 2)),
-        y: Math.max(2, labelY - 10),
-        width: pillW,
-        height: 20,
-        rx: 10,
-        fill: '#141720',
-        stroke: 'rgba(129, 140, 248, 0.3)',
-        'stroke-width': '1',
-      });
-      const pillLabel = createSvgEl('text', {
-        x: Math.max(4 + pillW / 2, Math.min(svgWidth - pillW / 2 - 4, labelX)),
-        y: Math.max(15, labelY + 3),
-        'text-anchor': 'middle',
-        fill: '#C7D2FE',
-        'font-family': 'JetBrains Mono, monospace',
-        'font-size': '9.5',
-      });
-      pillLabel.textContent = pillText;
-      g.append(pillBg, pillLabel);
-      svg.appendChild(g);
-      edgeGroups.push(g);
-    });
-
-    // Draw nodes on top of edges
-    const palette = ['#6366F1', '#8B5CF6', '#38BDF8', '#10B981', '#F59E0B'];
-    nodes.forEach((name, idx) => {
-      const pos = nodePositions.get(name);
-      const accent = palette[idx % palette.length];
+    function drawNodeBox(parent, x, y, w, h, name, accent, maxChars, fontSize) {
       const g = createSvgEl('g', { class: 'hc-diagram-node', 'data-node': name });
-
       const titleEl = createSvgEl('title');
       titleEl.textContent = name;
       g.appendChild(titleEl);
 
       g.appendChild(
         createSvgEl('rect', {
-          x: pos.x,
-          y: pos.y,
-          width: pos.w,
-          height: pos.h,
-          rx: 10,
+          x,
+          y,
+          width: w,
+          height: h,
+          rx: 9,
           fill: '#1A1D27',
           stroke: 'rgba(255, 255, 255, 0.14)',
           'stroke-width': '1.2',
@@ -640,34 +548,264 @@
       );
       g.appendChild(
         createSvgEl('rect', {
-          x: pos.x + 1,
-          y: pos.y + 1,
-          width: pos.w - 2,
+          x: x + 1,
+          y: y + 1,
+          width: w - 2,
           height: 3.5,
           rx: 3,
           fill: accent,
         })
       );
+      appendWrappedSvgText(g, x + w / 2, y + h / 2 + 2, name, maxChars, fontSize, '#F8FAFC');
+      parent.appendChild(g);
+      return g;
+    }
 
-      const label = createSvgEl('text', {
-        x: pos.x + pos.w / 2,
-        y: pos.y + pos.h / 2 + 5,
-        'text-anchor': 'middle',
-        fill: '#F8FAFC',
-        'font-family': 'Plus Jakarta Sans, Inter, sans-serif',
-        'font-size': compact ? '12' : '12.5',
-        'font-weight': '700',
+    if (compact) {
+      // Dedicated per-step horizontal lanes: guaranteed zero text or box overlap at any card width
+      const svgWidth = 380;
+      const rowH = 60;
+      const boxW = 112;
+      const boxH = 42;
+      const leftX = 14;
+      const rightX = svgWidth - boxW - 14;
+      const svgHeight = Math.max(96, 16 + steps.length * rowH);
+
+      svg = createSvgEl('svg', {
+        viewBox: `0 0 ${svgWidth} ${svgHeight}`,
+        class: 'hc-diagram-svg',
+        role: 'img',
+        'aria-label': 'System architecture data flow diagram',
       });
-      label.textContent = shortenLabel(name, compact ? 26 : 19);
-      g.appendChild(label);
-      svg.appendChild(g);
-      nodeGroups.set(name, g);
-    });
+      svg.appendChild(makeArrowDefs());
+
+      steps.forEach((step, idx) => {
+        const rowTop = 10 + idx * rowH;
+        const boxY = rowTop + 8;
+        const arrowY = boxY + boxH / 2 + 6;
+
+        const srcGroup = drawNodeBox(
+          svg,
+          leftX,
+          boxY,
+          boxW,
+          boxH,
+          step.source,
+          nodeColors.get(step.source) || palette[0],
+          15,
+          10.5
+        );
+        const dstGroup = drawNodeBox(
+          svg,
+          rightX,
+          boxY,
+          boxW,
+          boxH,
+          step.target,
+          nodeColors.get(step.target) || palette[1],
+          15,
+          10.5
+        );
+
+        if (!nodeGroups.has(step.source)) nodeGroups.set(step.source, []);
+        if (!nodeGroups.has(step.target)) nodeGroups.set(step.target, []);
+        nodeGroups.get(step.source).push(srcGroup);
+        nodeGroups.get(step.target).push(dstGroup);
+
+        const edgeG = createSvgEl('g', { class: 'hc-diagram-edge', 'data-step-idx': idx });
+        const startX = leftX + boxW + 4;
+        const endX = rightX - 5;
+        const midX = (startX + endX) / 2;
+
+        edgeG.appendChild(
+          createSvgEl('path', {
+            d: `M ${startX} ${arrowY} L ${endX} ${arrowY}`,
+            fill: 'none',
+            stroke: 'rgba(129, 140, 248, 0.7)',
+            'stroke-width': '1.8',
+            'marker-end': `url(#${markerId})`,
+          })
+        );
+
+        const pillText = shortenLabel(step.label, 16);
+        const pillW = Math.min(endX - startX - 6, Math.max(58, pillText.length * 5.8 + 14));
+        edgeG.appendChild(
+          createSvgEl('rect', {
+            x: midX - pillW / 2,
+            y: arrowY - 22,
+            width: pillW,
+            height: 17,
+            rx: 8.5,
+            fill: '#141720',
+            stroke: 'rgba(129, 140, 248, 0.35)',
+            'stroke-width': '1',
+          })
+        );
+        const lbl = createSvgEl('text', {
+          x: midX,
+          y: arrowY - 10.5,
+          'text-anchor': 'middle',
+          fill: '#C7D2FE',
+          'font-family': 'JetBrains Mono, monospace',
+          'font-size': '8.8',
+        });
+        lbl.textContent = pillText;
+        edgeG.appendChild(lbl);
+        svg.appendChild(edgeG);
+        edgeGroups.push(edgeG);
+      });
+    } else {
+      // Full-view sequence diagram: each component gets a column and each step gets its own row
+      const colStep = 185;
+      const boxW = 152;
+      const boxH = 46;
+      const padX = 24;
+      const headerY = 14;
+      const rowStepY = 64;
+      const firstRowY = 96;
+
+      const svgWidth = Math.max(620, padX * 2 + (nodes.length - 1) * colStep + boxW);
+      const svgHeight = Math.max(210, firstRowY + steps.length * rowStepY + 14);
+
+      svg = createSvgEl('svg', {
+        viewBox: `0 0 ${svgWidth} ${svgHeight}`,
+        class: 'hc-diagram-svg',
+        role: 'img',
+        'aria-label': 'System architecture sequence diagram',
+      });
+      svg.appendChild(makeArrowDefs());
+
+      const colCenters = new Map();
+      nodes.forEach((name, idx) => {
+        const boxX = padX + idx * colStep;
+        const cx = boxX + boxW / 2;
+        colCenters.set(name, cx);
+
+        // Vertical dashed lifeline behind edges
+        svg.appendChild(
+          createSvgEl('line', {
+            x1: cx,
+            y1: headerY + boxH,
+            x2: cx,
+            y2: svgHeight - 16,
+            stroke: 'rgba(148, 163, 184, 0.22)',
+            'stroke-width': '1.4',
+            'stroke-dasharray': '4 4',
+          })
+        );
+
+        const ng = drawNodeBox(
+          svg,
+          boxX,
+          headerY,
+          boxW,
+          boxH,
+          name,
+          nodeColors.get(name) || palette[0],
+          17,
+          12
+        );
+        nodeGroups.set(name, [ng]);
+      });
+
+      steps.forEach((step, idx) => {
+        const sx = colCenters.get(step.source);
+        const dx = colCenters.get(step.target);
+        if (sx === undefined || dx === undefined) return;
+
+        const y = firstRowY + idx * rowStepY;
+        const edgeG = createSvgEl('g', { class: 'hc-diagram-edge', 'data-step-idx': idx });
+
+        if (sx === dx) {
+          edgeG.appendChild(
+            createSvgEl('path', {
+              d: `M ${sx} ${y - 6} C ${sx + 60} ${y - 6}, ${sx + 60} ${y + 18}, ${sx + 4} ${y + 18}`,
+              fill: 'none',
+              stroke: 'rgba(129, 140, 248, 0.72)',
+              'stroke-width': '2',
+              'marker-end': `url(#${markerId})`,
+            })
+          );
+          const pillText = shortenLabel(`${idx + 1}. ${step.label}`, 22);
+          const pillW = Math.min(162, Math.max(78, pillText.length * 6.2 + 18));
+          const pillX = Math.max(8, Math.min(svgWidth - pillW - 8, sx + 12));
+          edgeG.appendChild(
+            createSvgEl('rect', {
+              x: pillX,
+              y: y - 24,
+              width: pillW,
+              height: 20,
+              rx: 10,
+              fill: '#141720',
+              stroke: 'rgba(129, 140, 248, 0.35)',
+              'stroke-width': '1',
+            })
+          );
+          const lbl = createSvgEl('text', {
+            x: pillX + pillW / 2,
+            y: y - 10.5,
+            'text-anchor': 'middle',
+            fill: '#C7D2FE',
+            'font-family': 'JetBrains Mono, monospace',
+            'font-size': '10',
+          });
+          lbl.textContent = pillText;
+          edgeG.appendChild(lbl);
+        } else {
+          const leftToRight = dx > sx;
+          const startX = leftToRight ? sx + 4 : sx - 4;
+          const endX = leftToRight ? dx - 5 : dx + 5;
+          const midX = (startX + endX) / 2;
+
+          edgeG.appendChild(
+            createSvgEl('path', {
+              d: `M ${startX} ${y + 10} L ${endX} ${y + 10}`,
+              fill: 'none',
+              stroke: 'rgba(129, 140, 248, 0.75)',
+              'stroke-width': '2',
+              'marker-end': `url(#${markerId})`,
+            })
+          );
+
+          const maxPillW = Math.max(84, Math.abs(endX - startX) - 8);
+          const maxChars = Math.min(30, Math.max(16, Math.floor((maxPillW - 18) / 6.2)));
+          const pillText = shortenLabel(`${idx + 1}. ${step.label}`, maxChars);
+          const pillW = Math.min(maxPillW, Math.max(78, pillText.length * 6.2 + 18));
+          const pillX = Math.max(8, Math.min(svgWidth - pillW - 8, midX - pillW / 2));
+
+          edgeG.appendChild(
+            createSvgEl('rect', {
+              x: pillX,
+              y: y - 17,
+              width: pillW,
+              height: 21,
+              rx: 10.5,
+              fill: '#141720',
+              stroke: 'rgba(129, 140, 248, 0.38)',
+              'stroke-width': '1',
+            })
+          );
+          const lbl = createSvgEl('text', {
+            x: pillX + pillW / 2,
+            y: y - 3,
+            'text-anchor': 'middle',
+            fill: '#C7D2FE',
+            'font-family': 'JetBrains Mono, monospace',
+            'font-size': '10',
+          });
+          lbl.textContent = pillText;
+          edgeG.appendChild(lbl);
+        }
+
+        svg.appendChild(edgeG);
+        edgeGroups.push(edgeG);
+      });
+    }
 
     canvas.appendChild(svg);
     wrap.appendChild(canvas);
 
-    // Interactive step legend (full view or compact clickable trace)
+    // Interactive step legend (clickable trace below diagram)
     const stepsList = createEl('div', 'hc-diagram-steps');
     const stepButtons = [];
 
@@ -675,10 +813,10 @@
       edgeGroups.forEach((eg, i) => eg.classList.toggle('is-highlighted', i === activeIdx));
       stepButtons.forEach((sb, i) => sb.classList.toggle('is-active', i === activeIdx));
       const activeStep = steps[activeIdx];
-      nodeGroups.forEach((ng, nodeName) => {
+      nodeGroups.forEach((groupList, nodeName) => {
         const hit =
           activeStep && (nodeName === activeStep.source || nodeName === activeStep.target);
-        ng.classList.toggle('is-highlighted', Boolean(hit));
+        groupList.forEach((ng) => ng.classList.toggle('is-highlighted', Boolean(hit)));
       });
     }
 
