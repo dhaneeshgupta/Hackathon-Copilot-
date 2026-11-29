@@ -1,0 +1,17 @@
+# Environment secrets
+.env
+.env.local
+
+# Python virtual environment & cache
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+
+# macOS / Editor files
+.DS_Store
