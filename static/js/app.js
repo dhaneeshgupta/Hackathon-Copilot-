@@ -104,6 +104,7 @@
   const generateBtnLabel = document.getElementById('generate-btn-label');
 
   const errorSection = document.getElementById('error-section');
+  const errorTitleEl = document.getElementById('error-title');
   const errorMessageEl = document.getElementById('error-message');
   const retryBtn = document.getElementById('retry-btn');
   const dismissErrorBtn = document.getElementById('dismiss-error-btn');
@@ -247,14 +248,37 @@
     }
   }
 
-  function showError(message) {
+  function formatActionError(err, fallbackMsg) {
+    const raw = err && typeof err === 'object' ? String(err.message || '') : String(err || '');
+    if (
+      (err && err.name === 'TypeError' && /fetch|network/i.test(raw)) ||
+      /failed to fetch|networkerror|load failed/i.test(raw)
+    ) {
+      return 'Cannot reach the Flask backend on port 5000. Start the server with python app.py and refresh.';
+    }
+    return raw || fallbackMsg || 'Something went wrong. Please try again.';
+  }
+
+  function showError(message, { title = 'Could not generate blueprint', showRetry = true } = {}) {
+    if (errorTitleEl) {
+      errorTitleEl.textContent = title;
+    }
     errorMessageEl.textContent = message || 'Something went wrong. Please try again.';
+    if (retryBtn) {
+      retryBtn.classList.toggle('d-none', !showRetry);
+    }
     errorSection.classList.remove('d-none');
   }
 
   function hideError() {
     errorSection.classList.add('d-none');
+    if (errorTitleEl) {
+      errorTitleEl.textContent = 'Could not generate blueprint';
+    }
     errorMessageEl.textContent = '';
+    if (retryBtn) {
+      retryBtn.classList.remove('d-none');
+    }
   }
 
   function formatTimestamp(rawTimestamp) {
@@ -1091,7 +1115,7 @@
       .catch((err) => {
         setLoadingState(false);
         console.error('Fetch failed:', err);
-        showError('Kuch gadbad hui, console check karo.');
+        showError(formatActionError(err, 'Could not reach the server. Please try again.'));
       });
   }
 
@@ -1153,7 +1177,10 @@
       state.planCache.set(item.id, payload);
       renderPlan(item.idea, payload, { scrollToResults: true });
     } catch (err) {
-      showError(err.message || 'Unable to load saved plan.');
+      showError(formatActionError(err, 'Unable to load saved plan.'), {
+        title: 'Could not load saved plan',
+        showRetry: false,
+      });
     }
   }
 
@@ -1221,7 +1248,10 @@
       if (triggerBtn && triggerBtn.isConnected) {
         triggerBtn.disabled = false;
       }
-      showError(err.message || 'Unable to delete saved plan.');
+      showError(formatActionError(err, 'Unable to delete saved plan.'), {
+        title: 'Could not delete saved plan',
+        showRetry: false,
+      });
     }
   }
 
@@ -1407,7 +1437,10 @@
       promptPanel.classList.remove('d-none');
       promptPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (err) {
-      showError(err.message || 'Could not generate Antigravity prompt.');
+      showError(formatActionError(err, 'Could not generate Antigravity prompt.'), {
+        title: 'Could not generate prompt',
+        showRetry: false,
+      });
     } finally {
       generatePromptBtn.disabled = false;
       generatePromptLabel.textContent = 'Generate Antigravity Prompt';

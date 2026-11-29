@@ -28,7 +28,13 @@ logger = logging.getLogger(__name__)
 
 # CHANGED: gemini-flash-latest 404 de raha tha v1 endpoint pe
 PRIMARY_MODEL = "gemini-4-hydrogen"
-FALLBACK_MODEL = "gemini-3.8-flash"
+FALLBACK_MODELS = (
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3.8-flash",
+    "gemini-flash-lite-latest",
+)
+FALLBACK_MODEL = FALLBACK_MODELS[0]
 RETRY_DELAYS_SECONDS = (2, 4, 6)
 MAX_IDEA_LENGTH = 4000
 CODE_FENCE_RE = re.compile(
@@ -440,11 +446,12 @@ def parse_and_validate_plan(raw_text: str) -> dict[str, Any]:
 
 
 def get_candidate_models() -> list[str]:
-    """Return primary Gemini model followed by the gemini-3.8-flash fallback."""
+    """Return primary Gemini model followed by ordered fallback models."""
     primary = os.environ.get("GEMINI_MODEL", "").strip() or PRIMARY_MODEL
     models = [primary]
-    if FALLBACK_MODEL not in models:
-        models.append(FALLBACK_MODEL)
+    for fallback in FALLBACK_MODELS:
+        if fallback not in models:
+            models.append(fallback)
     return models
 
 
@@ -466,6 +473,19 @@ def is_model_overloaded_error(err: genai_errors.APIError) -> bool:
     status = (err.status or "").upper()
     message = (err.message or str(err)).lower()
     return status == "UNAVAILABLE" and "overload" in message
+
+
+def is_rate_limit_error(err: genai_errors.APIError) -> bool:
+    """Check whether an APIError indicates rate limiting or quota exhaustion (429)."""
+    if err.code == 429:
+        return True
+    status = (err.status or "").upper()
+    message = (err.message or str(err)).lower()
+    return (
+        status == "RESOURCE_EXHAUSTED"
+        or "quota" in message
+        or "rate limit" in message
+    )
 
 
 def ensure_api_key_present() -> str:
@@ -545,7 +565,9 @@ def call_gemini_structured(prompt: str, response_schema: Any) -> str:
             break
         except genai_errors.APIError as err:
             if has_fallback and (
-                is_model_overloaded_error(err) or is_model_unavailable_error(err)
+                is_model_overloaded_error(err)
+                or is_model_unavailable_error(err)
+                or is_rate_limit_error(err)
             ):
                 logger.warning(
                     "Model %s failed (%s); falling back to %s.",
@@ -842,8 +864,19 @@ def _gemini_error_response(err: Exception, generic_msg: str):
                 ),
                 503,
             )
-        status_code = 429 if err.code == 429 else 502
-        return jsonify({"error": generic_msg}), status_code
+        if is_rate_limit_error(err):
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            "Gemini API rate limit or daily quota reached. "
+                            "Please wait a moment and try again, or check your API quota."
+                        )
+                    }
+                ),
+                429,
+            )
+        return jsonify({"error": generic_msg}), 502
 
     if isinstance(err, (json.JSONDecodeError, ValidationError, ValueError)):
         logger.exception("Invalid JSON returned by Gemini")
@@ -1047,6 +1080,4 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "5000"))
-    debug_mode = os.environ.get("FLASK_DEBUG", "0") == "1"
-    app.run(host="127.0.0.1", port=port, debug=debug_mode)
+    app.run(debug=True, port=5001)
