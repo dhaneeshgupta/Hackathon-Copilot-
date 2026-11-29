@@ -1157,6 +1157,74 @@
     }
   }
 
+  function createTrashIconSvg() {
+    const svg = createSvgEl('svg', {
+      width: 15,
+      height: 15,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+    });
+    svg.append(
+      createSvgEl('polyline', { points: '3 6 5 6 21 6' }),
+      createSvgEl('path', { d: 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6' }),
+      createSvgEl('path', { d: 'M10 11v6' }),
+      createSvgEl('path', { d: 'M14 11v6' }),
+      createSvgEl('path', { d: 'M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2' })
+    );
+    return svg;
+  }
+
+  async function deleteHistoryItem(item, triggerBtn) {
+    if (state.isGenerating || !item || triggerBtn?.disabled) return;
+    hideError();
+
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+    }
+
+    try {
+      const response = await fetch(`/api/history/${encodeURIComponent(item.id)}`, {
+        method: 'DELETE',
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message =
+          payload && payload.error
+            ? payload.error
+            : `Could not delete saved plan (${response.status}).`;
+        throw new Error(message);
+      }
+
+      state.historyItems = state.historyItems.filter((entry) => entry.id !== item.id);
+      state.planCache.delete(item.id);
+
+      if (state.activeHistoryId === item.id) {
+        state.activeHistoryId = null;
+        updateDownloadMarkdownButton();
+      }
+
+      renderHistoryList();
+      if (state.activeView === 'projects') {
+        renderProjectsView();
+      }
+
+      // Refill up to 10 visible items if older plans exist in SQLite
+      if (state.historyItems.length >= 9) {
+        await loadHistory();
+      }
+    } catch (err) {
+      if (triggerBtn && triggerBtn.isConnected) {
+        triggerBtn.disabled = false;
+      }
+      showError(err.message || 'Unable to delete saved plan.');
+    }
+  }
+
   function updateHistoryActiveHighlight() {
     const buttons = historyList.querySelectorAll('.hc-history-item');
     buttons.forEach((btn) => {
@@ -1185,12 +1253,14 @@
     }
 
     state.historyItems.forEach((item) => {
-      const btn = createEl('button', 'hc-history-item');
-      btn.type = 'button';
-      btn.dataset.planId = String(item.id);
+      const row = createEl('div', 'hc-history-item');
+      row.dataset.planId = String(item.id);
       if (item.id === state.activeHistoryId) {
-        btn.classList.add('is-active');
+        row.classList.add('is-active');
       }
+
+      const openBtn = createEl('button', 'hc-history-open');
+      openBtn.type = 'button';
 
       const content = createEl('div', 'hc-history-content');
       const ideaEl = createEl('div', 'hc-history-idea', item.idea);
@@ -1203,9 +1273,18 @@
       const arrow = createEl('span', 'hc-history-arrow', '→');
       arrow.setAttribute('aria-hidden', 'true');
 
-      btn.append(content, arrow);
-      btn.addEventListener('click', () => openHistoryItem(item));
-      historyList.appendChild(btn);
+      openBtn.append(content, arrow);
+      openBtn.addEventListener('click', () => openHistoryItem(item));
+
+      const deleteBtn = createEl('button', 'hc-history-delete-btn');
+      deleteBtn.type = 'button';
+      deleteBtn.title = 'Delete saved plan';
+      deleteBtn.setAttribute('aria-label', `Delete saved plan: ${item.idea}`);
+      deleteBtn.appendChild(createTrashIconSvg());
+      deleteBtn.addEventListener('click', () => deleteHistoryItem(item, deleteBtn));
+
+      row.append(openBtn, deleteBtn);
+      historyList.appendChild(row);
     });
   }
 
@@ -2057,7 +2136,14 @@
       exportLink.href = `/api/export/${encodeURIComponent(item.id)}`;
       exportLink.setAttribute('download', 'plan.md');
 
-      actions.append(openBtn, exportLink);
+      const deleteBtn = createEl('button', 'hc-ghost-btn hc-project-delete-btn');
+      deleteBtn.type = 'button';
+      deleteBtn.title = 'Delete saved project';
+      deleteBtn.setAttribute('aria-label', `Delete saved project: ${item.idea}`);
+      deleteBtn.appendChild(createTrashIconSvg());
+      deleteBtn.addEventListener('click', () => deleteHistoryItem(item, deleteBtn));
+
+      actions.append(openBtn, exportLink, deleteBtn);
       card.append(header, title, actions);
       projectsGrid.appendChild(card);
     });

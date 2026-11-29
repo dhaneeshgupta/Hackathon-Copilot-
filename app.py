@@ -21,7 +21,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model, field_validator
 
-from database import get_history, get_plan_by_id, init_db, save_plan
+from database import delete_plan_by_id, get_history, get_plan_by_id, init_db, save_plan
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -1026,6 +1026,19 @@ def create_app(check_api_key: bool = True) -> Flask:
             return jsonify({"error": "Failed to load saved plan"}), 500
 
         return jsonify(parsed), 200
+
+    @flask_app.route("/api/history/<int:plan_id>", methods=["DELETE"])
+    def api_history_delete(plan_id: int):
+        try:
+            deleted = delete_plan_by_id(plan_id)
+        except Exception:
+            logger.exception("Failed to delete plan %s", plan_id)
+            return jsonify({"error": "Failed to delete saved plan"}), 500
+
+        if not deleted:
+            return jsonify({"error": "Saved plan not found."}), 404
+
+        return jsonify({"deleted": True, "id": plan_id}), 200
 
     return flask_app
 

@@ -91,3 +91,13 @@ def get_plan_by_id(plan_id: int) -> dict[str, Any] | None:
             (plan_id,),
         ).fetchone()
     return dict(row) if row is not None else None
+
+
+def delete_plan_by_id(plan_id: int) -> bool:
+    """Delete a stored plan record by ID and return True if a row was removed."""
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "DELETE FROM plans WHERE id = ?",
+            (plan_id,),
+        )
+        return cursor.rowcount > 0
